@@ -162,8 +162,11 @@ RUST_LOG="${RUST_LOG:-info}" "$ROOT/target/debug/predictlaunch-sequencer" --rpc 
   --factory "$FACTORY" --four-rail "$FOUR_RAIL" --operator-key "$OP_KEY" --port "$SEQ_PORT" \
   --start-block "$(cat "$DEP/start-block")" --quote-symbol USDT --oracle-dir "$OUT/oracle" --batch-cache "$OUT/batch-cache.txt" --log-cache "$OUT/log-cache.txt" 2>&1 | scrub >"$OUT/sequencer.log" &
 PIDS+=($!)
-for _ in $(seq 240); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.5; done
-curl -sf "$API/api/status" >/dev/null || { tail -30 "$OUT/sequencer.log"; exit 1; }
+# The API binds only after the sequencer has caught up the chain logs, which on testnet can take minutes.
+# SEQ_WAIT (seconds, default 900) bounds the wait; it stops early if the sequencer exits.
+SEQ_WAIT="${SEQ_WAIT:-900}"
+for _ in $(seq $((SEQ_WAIT * 2))); do curl -sf "$API/api/status" >/dev/null && break; kill -0 "${PIDS[${#PIDS[@]}-1]}" 2>/dev/null || break; sleep 0.5; done
+curl -sf "$API/api/status" >/dev/null || { tail -30 "$OUT/sequencer.log"; echo "sequencer not up after ${SEQ_WAIT}s (set SEQ_WAIT to wait longer)" >&2; exit 1; }
 
 # Operator auto top-up: every batch (fills, cancels, the public book's posts) is gas the operator pays, and nothing
 # else refills it (the seed bots refill only their own wallets). Below OP_MIN it gets back to OP_FILL from the
